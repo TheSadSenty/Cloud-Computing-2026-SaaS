@@ -1,0 +1,44 @@
+services:
+  prestart:
+    build: .
+    command: ["alembic", "upgrade", "head"]
+    environment: &database_connection
+      SHORTENER_DATABASE__POSTGRES__HOST: db
+      SHORTENER_DATABASE__POSTGRES__PORT: "5432"
+      SHORTENER_DATABASE__POSTGRES__DBNAME: ${SHORTENER_DATABASE__POSTGRES__DBNAME:?Set the database name in .env}
+      SHORTENER_DATABASE__POSTGRES__USER: ${SHORTENER_DATABASE__POSTGRES__USER:?Set the database user in .env}
+      SHORTENER_DATABASE__POSTGRES__PASSWORD: ${SHORTENER_DATABASE__POSTGRES__PASSWORD:?Set the database password in .env}
+    depends_on:
+      db:
+        condition: service_healthy
+
+  backend:
+    build: .
+    environment: *database_connection
+    depends_on:
+      prestart:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/openapi.json', timeout=2).close()"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ${SHORTENER_DATABASE__POSTGRES__DBNAME:?Set the database name in .env}
+      POSTGRES_USER: ${SHORTENER_DATABASE__POSTGRES__USER:?Set the database user in .env}
+      POSTGRES_PASSWORD: ${SHORTENER_DATABASE__POSTGRES__PASSWORD:?Set the database password in .env}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+volumes:
+  postgres_data:

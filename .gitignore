@@ -159,6 +159,9 @@ ENV/
 env.bak/
 venv.bak/
 
+# Local PostgreSQL backups (may contain user data).
+/backups/
+
 # Conda environments
 conda-meta/
 
