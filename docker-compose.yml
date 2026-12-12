@@ -4,7 +4,7 @@ services:
     command: ["alembic", "upgrade", "head"]
     environment: &database_connection
       SHORTENER_DATABASE__POSTGRES__HOST: db
-      SHORTENER_DATABASE__POSTGRES__PORT: "5432"
+      SHORTENER_DATABASE__POSTGRES__PORT: ${SHORTENER_DATABASE__POSTGRES__PORT:?Set the database port in .env}
       SHORTENER_DATABASE__POSTGRES__DBNAME: ${SHORTENER_DATABASE__POSTGRES__DBNAME:?Set the database name in .env}
       SHORTENER_DATABASE__POSTGRES__USER: ${SHORTENER_DATABASE__POSTGRES__USER:?Set the database user in .env}
       SHORTENER_DATABASE__POSTGRES__PASSWORD: ${SHORTENER_DATABASE__POSTGRES__PASSWORD:?Set the database password in .env}

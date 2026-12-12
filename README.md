@@ -35,6 +35,13 @@ migration succeeds. A fresh database has no tenants or links.
 volume, use its existing database name, user, and password; editing `.env`
 does not change them in PostgreSQL.
 
+To publish PostgreSQL at `127.0.0.1:5432` for local development, start the stack
+with the development override:
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build --wait
+```
+
 When running the app or Alembic directly from the project directory, settings
 are read from `.env`, with environment variables taking precedence. Set the
 host and port in `.env` to a PostgreSQL server reachable from the host. An
