@@ -11,9 +11,8 @@ as JSON at `/openapi.json`.
 
 ## Run locally
 
-From the [project repository](https://github.com/TheSadSenty/Cloud-Computing-2026-SaaS),
-copy the template and set the PostgreSQL database name, user, and password in
-`.env`:
+From the repository root, copy the template if you don't already have a `.env`
+file, then set the PostgreSQL database name, user, and password in `.env`:
 
 ```sh
 cp .env.template .env
@@ -25,18 +24,19 @@ Then start the stack with Docker Compose v2:
 docker compose up --build --wait
 ```
 
-Compose reads `.env` from the project directory. PostgreSQL uses those
-credentials on first initialization, and both Alembic and the API connect to
-`db:5432` inside Compose. Once PostgreSQL is healthy, Compose runs
+Compose reads `.env` from the project directory. Keep
+`SHORTENER_DATABASE__POSTGRES__PORT=5432` when using Compose: Alembic and the API
+connect to PostgreSQL at `db:5432`. Once PostgreSQL is healthy, Compose runs
 `alembic upgrade head` and starts the API at `http://127.0.0.1:8000` if the
 migration succeeds. A fresh database has no tenants or links.
 
-`docker compose down` keeps the PostgreSQL volume. If you already have a
-volume, use its existing database name, user, and password; editing `.env`
-does not change them in PostgreSQL.
+`docker compose down` keeps the PostgreSQL volume. PostgreSQL uses the database
+name, user, and password from `.env` on first initialization. Editing `.env`
+does not change these values in an existing database.
 
-To publish PostgreSQL at `127.0.0.1:5432` for local development, start the stack
-with the development override:
+PostgreSQL is not published to the host by default. The development override
+publishes port `5432` on all host interfaces. From the host, connect to
+`127.0.0.1:5432`:
 
 ```sh
 docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build --wait
@@ -45,18 +45,11 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build --wait
 When running the app or Alembic directly from the project directory, settings
 are read from `.env`, with environment variables taking precedence. Set the
 host and port in `.env` to a PostgreSQL server reachable from the host. An
-explicit `SHORTENER_DATABASE_URL` environment variable still overrides these
+explicit `SHORTENER_DATABASE_URL` environment variable overrides these
 settings.
 
-Existing tenants and links are preserved. If you are upgrading a database from
-before registration was added, export its previous `SHORTENER_TOKEN_A` and
-`SHORTENER_TOKEN_B` and run the one-time credential migration:
-
-```sh
-docker compose run --rm --build -e SHORTENER_TOKEN_A -e SHORTENER_TOKEN_B prestart
-```
-
-Databases already using registration have their credentials stored as hashes.
+The current migration initializes a fresh database. Databases at the old
+Alembic revisions `0001` or `0002` cannot upgrade directly with this checkout.
 
 ## Use the API
 
@@ -110,9 +103,9 @@ All `/links` endpoints require a valid bearer token (`401` otherwise). Item
 management returns `404` for both unknown and other tenants' IDs. If you want to
 remove the sample links, send `DELETE /links/{id}` with each owner's token.
 
-Click counts measure redirects issued, including repeat requests. Existing links
-start at zero after the upgrade. When two creates compete for the final slot,
-one gets `201` and the other gets `409`, even on separate workers.
+New links start with a click count of zero. The count measures redirects issued,
+including repeat requests. When two creates compete for the final slot, one
+gets `201` and the other gets `409`, even on separate workers.
 
 ## Assign the Pro plan
 
@@ -126,90 +119,16 @@ UPDATE tenants SET plan = 'Pro', max_links = 5 WHERE id = :'tenant_id';
 SQL
 ```
 
-## Acceptance checks
-
-The suite registers its own tenants, promotes one to Pro in the test database,
-and removes the tenants and links it creates. Use a dedicated Compose project
-for the checks; first stop any other stack using port 8000:
-
-```sh
-docker compose -p shortener-check up --build --wait
-docker compose -p shortener-check run --rm --no-deps \
-  -v "$PWD:/source:ro" -w /source \
-  -e UV_PROJECT_ENVIRONMENT=/tmp/shortener-tests \
-  -e SHORTENER_TEST_URL=http://backend:8000 \
-  backend uv run --locked --group tests pytest -q -s -p no:cacheprovider
-docker compose -p shortener-check down
-```
-
-The suite prints the requests and responses. See the [design brief](DESIGN.md)
-and [acceptance results](ACCEPTANCE.md).
-
-## Practical Work 7: Back up PostgreSQL
+## Back up PostgreSQL
 
 PostgreSQL holds all user data: tenants, bearer-token hashes, links, and redirect
 counts. The API has no separate file store. The backup script runs `pg_dump`
 against a consistent PostgreSQL snapshot and writes `shortener.dump` and
-`snapshot-utc.txt` to a new host directory outside the database volume. Use it
-from the repository directory while the database service is running:
+`snapshot-utc.txt` to a new host directory outside the database volume. Run it
+from the repository root while the `db` service is running:
 
 ```sh
 sh scripts/backup.sh "$HOME/shortener-backups"
 ```
 
-For the experiment, use `curl` and `jq` and start a dedicated, empty Compose
-project. Stop any other stack using port 8000 first.
-
-```sh
-export COMPOSE_PROJECT_NAME="shortener-work7-$(date -u +%Y%m%d%H%M%S)"
-docker compose up --build --wait
-API=http://127.0.0.1:8000
-
-register() {
-  curl -fsS "$API/register" -H 'Content-Type: application/json' \
-    -d "{\"name\":\"Work 7 tenant $1\"}"
-}
-
-A=$(register A)
-B=$(register B)
-A_TOKEN=$(printf '%s' "$A" | jq -er '.token')
-B_TOKEN=$(printf '%s' "$B" | jq -er '.token')
-A_TENANT_ID=$(printf '%s' "$A" | jq -er '.tenant_id')
-
-docker compose exec -T db sh -c 'exec psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" "$@"' \
-  sh -v ON_ERROR_STOP=1 -v tenant_id="$A_TENANT_ID" <<'SQL'
-UPDATE tenants SET plan = 'Pro', max_links = 5 WHERE id = :'tenant_id';
-SQL
-
-create_link() {
-  curl -fsS "$API/links" -H "Authorization: Bearer $1" \
-    -H 'Content-Type: application/json' \
-    -d "{\"target_url\":\"https://example.org/backup-test/$2\"}"
-}
-
-list_links() {
-  curl -fsS "$API/links" -H "Authorization: Bearer $1" |
-    jq '{plan, links: [.links[] | {id, target_url}]}'
-}
-
-for n in 1 2 3 4; do create_link "$A_TOKEN" "$n"; done
-create_link "$B_TOKEN" 5
-list_links "$A_TOKEN"
-list_links "$B_TOKEN"  # 4 + 1 = 5 links
-
-sh scripts/backup.sh "$HOME/shortener-backups"
-```
-
-Once the backup succeeds, record the archive path and snapshot timestamp, then
-create the last two links in the same shell:
-
-```sh
-create_link "$A_TOKEN" 6
-create_link "$B_TOKEN" 7
-list_links "$A_TOKEN"
-list_links "$B_TOKEN"  # 5 + 2 = 7 links
-```
-
-Save the record IDs and URLs from both listings. Keep the bearer tokens privately
-for the recovery experiment; only their hashes are in the backup.
-See the [Work 7 report](WORK7.md) for the recorded snapshot and API results.
+If you omit the destination, the script uses `$HOME/shortener-backups`.
